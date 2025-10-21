@@ -1,0 +1,36 @@
+- name: Terminate all Rocky 9 EC2 instances
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - ../vars/main.yml
+
+  tasks:
+    - name: Find all EC2 instances with the given tag
+      amazon.aws.ec2_instance_info:
+        region: "{{ aws_region }}"
+        filters:
+          "tag:Name": "{{ tag_prefix }}-*"
+      register: ec2_info
+
+    - name: Display instances found for deletion
+      debug:
+        msg: "Found instance {{ item.instance_id }} with public IP {{ item.public_ip_address | default('N/A') }}"
+      loop: "{{ ec2_info.instances }}"
+      loop_control:
+        loop_var: item
+
+
+    - name: Terminate all instances
+      amazon.aws.ec2_instance:
+        region: "{{ aws_region }}"
+        instance_ids: "{{ ec2_info.instances | map(attribute='instance_id') | list }}"
+        state: absent
+        wait: yes
+        wait_timeout: 600
+      when: ec2_info.instances | length > 0
+
+    - name: Confirm deletion
+      debug:
+        msg: "All instances with tag {{ tag_prefix }}-* have been terminated."

@@ -1,0 +1,10 @@
+aws_region: eu-central-1
+key_name: ansible-key
+instance_type: t3.small
+instance_count: 1
+security_group: rocky9-sg
+subnet_id: subnet-0751f334df9146282
+rocky9_ami: ami-007e5e8392e6b3d34
+tag_prefix: rocky9-server
+
+

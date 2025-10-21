@@ -1,0 +1,83 @@
+---
+- name: Launch multiple Rocky Linux 9 EC2 instances with dynamic names
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars_files:
+    - ../vars/main.yml
+
+  tasks:
+    - name: Ensure security group exists
+      amazon.aws.ec2_group:
+        name: "{{ security_group }}"
+        description: "Security group for Rocky Linux 9 production servers"
+        region: "{{ aws_region }}"
+        rules:
+          - proto: tcp
+            ports:
+              - 22
+            cidr_ip: 0.0.0.0/0
+        rules_egress:
+          - proto: all
+            cidr_ip: 0.0.0.0/0
+      register: sg
+
+    - name: Launch EC2 instances dynamically
+      amazon.aws.ec2_instance:
+        name: "{{ tag_prefix }}-{{ item }}"
+        key_name: "{{ key_name }}"
+        instance_type: "{{ instance_type }}"
+        image_id: "{{ rocky9_ami }}"
+        region: "{{ aws_region }}"
+        vpc_subnet_id: "{{ subnet_id }}"
+        security_groups: [ "{{ security_group }}" ]
+        wait: yes
+        wait_timeout: 600      # Max wait 10 minutes
+        count: 1
+        tags:
+          Name: "rocky9-server-{{ item }}"
+          OS: Rocky Linux 9
+          Environment: []
+      loop:
+        - 1
+        - 2
+      register: ec2_result
+
+    - name: Wait until SSH is available on all instances
+      wait_for:
+        host: "{{ instance.public_ip_address }}"
+        port: 22
+        timeout: 300
+        state: started
+      loop: "{{ ec2_result.results | map(attribute='instances') | flatten }}"
+      loop_control:
+        loop_var: instance
+
+    - name: Show instance names and IPs
+      debug:
+        msg: "Created {{ tag_prefix }} → {{ instance.public_ip_address }}"
+      loop: "{{ ec2_result.results | map(attribute='instances') | flatten }}"
+      loop_control:
+        loop_var: instance
+
+    - name: Generate Ansible hosts file for created EC2 instances
+      copy:
+        dest: ./hosts_ec2.ini
+        content: |
+          [rocky9_servers]
+          {% for instance in ec2_result.results | map(attribute='instances') | flatten %}
+          {{ instance.public_ip_address }} ansible_user=ec2-user ansible_ssh_private_key_file={{ key_name }}.pem
+          {% endfor %}
+      delegate_to: localhost
+      run_once: true
+
+    - name: Update Rocky 9 instances via SSH
+      ansible.builtin.dnf:
+        name: "*"
+        state: latest
+        update_only: yes
+      become: true
+      delegate_to: "{{ item }}"
+      loop: "{{ groups['rocky9_servers'] }}"
+
